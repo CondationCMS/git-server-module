@@ -33,6 +33,7 @@ import lombok.Data;
 public class Repo {
 
 	private String name;
+	private String site;
 	private String uri;
 	private String folder;
 	private String branch; 

@@ -27,9 +27,11 @@ import com.condation.cms.api.extensions.server.ServerLifecycleExtensionPoint;
 import com.condation.cms.api.feature.features.InjectorFeature;
 import com.condation.cms.api.scheduler.CronJobScheduler;
 import com.condation.modules.api.annotation.Extension;
-import com.google.inject.Key;
-import com.google.inject.name.Names;
-import java.nio.file.Path;
+import com.condation.cms.api.Constants;
+import com.condation.cms.api.eventbus.events.lifecycle.HostDisabledEvent;
+import com.condation.cms.api.eventbus.events.lifecycle.HostEnabledEvent;
+import com.condation.cms.api.site.SiteActivationService;
+import com.condation.cms.api.utils.ServerUtil;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -41,27 +43,21 @@ import lombok.extern.slf4j.Slf4j;
 @Extension(ServerLifecycleExtensionPoint.class)
 public class GitLifecycleExtension extends ServerLifecycleExtensionPoint {
 
-	public static RepositoryManager REPO_MANAGER;
-
 	@Override
 	public void stopped() {
-
 	}
 
 	@Override
 	public void started() {
 		try {
 			var injector = getContext().get(InjectorFeature.class).injector();
-			var scheduler = injector.getInstance(Key.get(CronJobScheduler.class, Names.named("server")));
-			
-			REPO_MANAGER = new RepositoryManager(scheduler);
-			
-			REPO_MANAGER.init(Path.of("config/git.yaml"));
-			
-			
-			injector.getInstance(Key.get(EventBus.class, Names.named("server"))).register(RepoCheckoutEvent.class, (event) -> {
-				REPO_MANAGER.updateRepo(event.repo());
-			});
+			var scheduler = injector.getInstance(Constants.DiScopes.SERVER, CronJobScheduler.class);
+			var events = injector.getInstance(Constants.DiScopes.SERVER, EventBus.class);
+			var manager = new RepositoryManager(scheduler, injector.getInstance(SiteActivationService.class));
+			manager.init(ServerUtil.getPath("config/git.yaml"));
+			events.register(RepoCheckoutEvent.class, event -> manager.updateRepo(event.repo()));
+			events.register(HostDisabledEvent.class, event -> manager.paused(event.host()));
+			events.register(HostEnabledEvent.class, event -> manager.resume(event.host()));
 		} catch (Exception ex) {
 			log.error("error starting git module", ex);
 		}

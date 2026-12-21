@@ -23,7 +23,10 @@ package com.condation.cms.modules.git;
  */
 
 import com.condation.cms.api.scheduler.CronJobScheduler;
+import com.condation.cms.api.site.SiteActivationService;
+import com.condation.cms.api.utils.ServerUtil;
 import com.condation.cms.modules.git.tasks.CloneTask;
+import java.util.List;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import lombok.RequiredArgsConstructor;
@@ -38,49 +41,65 @@ import lombok.extern.slf4j.Slf4j;
 public class RepositoryManager {
 
 	private final CronJobScheduler scheduler;
-	
-	Config config;
+	private final SiteActivationService activation;
+	private List<Repo> repos = List.of();
 
-	GitScheduler gitScheduler;
-
-	public void init(final Path configFile) throws Exception {
+	public void init(Path configFile) throws Exception {
 		if (!Files.exists(configFile)) {
 			log.info("no repository configuration found");
 			return;
 		}
-		config = Config.load(configFile);
-		gitScheduler = new GitScheduler(scheduler);
-
-		if (config.getRepos() != null) {
-			log.debug("initial clone repositories");
-			for (var repo : config.getRepos()) {
-				log.debug("clone {}", repo.getName());
-				var result = new CloneTask(repo).call();
-				try {
-					log.debug("result : {} ", result);
-					log.debug("schedule repo");
-					gitScheduler.schedule(repo);
-				} catch (Exception ex) {
-					log.error("error cloneing repository", ex);
-				}
+		var config = Config.load(configFile);
+		if (config == null || config.getRepos() == null) {
+			return;
+		}
+		repos = List.copyOf(config.getRepos());
+		var gitScheduler = new GitScheduler(scheduler);
+		for (var repo : repos) {
+			checkout(repo, true);
+			try {
+				gitScheduler.schedule(repo, () -> checkout(repo, false));
+			} catch (Exception ex) {
+				log.error("Failed to schedule repository {}", repo.getName(), ex);
 			}
-
 		}
 	}
-	
-	public void updateRepo (String name) {
-		log.debug("try updating git repo: {}", name);
-		if (config == null) {
-			log.warn("config not loaded");
-			return;
+
+	public void updateRepo(String name) {
+		repos.stream().filter(repo -> name.equals(repo.getName())).findFirst()
+				.ifPresentOrElse(repo -> checkout(repo, false),
+						() -> log.warn("Repository {} not found", name));
+	}
+
+	public void paused(String site) {
+		repos.stream().filter(repo -> site.equals(repo.getSite()))
+				.forEach(repo -> log.info("Paused repository {}", repo.getName()));
+	}
+
+	public void resume(String site) {
+		repos.stream().filter(repo -> site.equals(repo.getSite()))
+				.forEach(repo -> Thread.startVirtualThread(() -> checkout(repo, false)));
+	}
+
+	private void checkout(Repo repo, boolean initial) {
+		// Cron, manual checkout and resume all use the same lock and activation check.
+		synchronized (repo) {
+			Runnable work = () -> {
+				try {
+					if (initial || Files.notExists(ServerUtil.getPath(repo.getFolder()))) {
+						new CloneTask(repo).call();
+					} else {
+						UpdateRepoJob.execute(repo);
+					}
+				} catch (Exception ex) {
+					log.error("Failed to check out repository {}", repo.getName(), ex);
+				}
+			};
+			if (repo.getSite() == null || repo.getSite().isBlank()) {
+				work.run();
+			} else if (!activation.runIfEnabled(repo.getSite(), work)) {
+				log.debug("Skipping paused repository {}", repo.getName());
+			}
 		}
-		var repo = config.find(name);
-		if (repo.isEmpty()) {
-			log.warn("repository {} not found", name);
-			return;
-		}
-		log.debug("updating git repo: {}", name);
-		new UpdateRepoJob().execute(repo.get());
-		log.debug("get repo {} updated", name);
 	}
 }
