@@ -40,6 +40,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class RepositoryManagerTest {
@@ -99,6 +101,41 @@ class RepositoryManagerTest {
 			commit(git, origin, "three");
 			manager.updateRepo("content");
 			assertThat(target.resolve("page")).hasContent("three");
+		}
+	}
+
+	@Test
+	void discoversAddedSiteAndSchedulesOnlyOnceAfterValidation(@TempDir Path temp) throws Exception {
+		var origin = Files.createDirectory(temp.resolve("origin"));
+		var target = temp.resolve("hosts/demo");
+		var config = temp.resolve("git.yaml");
+		var scheduler = mock(CronJobScheduler.class);
+		var manager = new RepositoryManager(scheduler, mock(SiteActivationService.class));
+		manager.init(config);
+		assertThat(manager.siteIds()).isEmpty();
+		try (var git = Git.init().setInitialBranch("main").setDirectory(origin.toFile()).call()) {
+			commit(git, origin, "one");
+			Files.writeString(config, """
+					repos:
+					  - name: content
+					    site: demo
+					    uri: '%s'
+					    folder: '%s'
+					    branch: main
+					    cron: '0 */5 * * * ?'
+					""".formatted(origin.toUri(), target));
+			assertThat(manager.siteIds()).containsExactly("demo");
+			assertThat(target).doesNotExist();
+			var registration = manager.prepare("demo");
+			assertThat(registration.folders()).containsExactly(target);
+			assertThat(target.resolve("page")).hasContent("one");
+			verifyNoInteractions(scheduler);
+			registration.start();
+			manager.prepare("demo").start();
+			verify(scheduler).schedule(any(), eq("git-update-content"), any());
+			registration.rollback();
+			verify(scheduler).remove("git-update-content");
+			verifyNoMoreInteractions(scheduler);
 		}
 	}
 

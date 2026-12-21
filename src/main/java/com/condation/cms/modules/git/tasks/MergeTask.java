@@ -31,7 +31,6 @@ import java.nio.file.Path;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.jgit.api.Git;
-import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 
 /**
  *
@@ -51,11 +50,6 @@ public class MergeTask implements Task<Boolean> {
 			log.trace("target folder does not exists");
 			return Boolean.FALSE;
 		}
-
-		UsernamePasswordCredentialsProvider credentialProvider = new UsernamePasswordCredentialsProvider(
-				repo.getCredentials().getUsername(),
-				repo.getCredentials().getPassword()
-		);
 
 		Git git_repo = Git.open(targetFolder.toFile());
 		try {

@@ -35,7 +35,15 @@ public class GitScheduler {
 
 	private final CronJobScheduler scheduler;
 
+	private String jobName(Repo repo) {
+		return "git-update-" + repo.getName();
+	}
+
+	public void remove(Repo repo) {
+		scheduler.remove(jobName(repo));
+	}
+
 	public void schedule(Repo repo, Runnable update) {
-		scheduler.schedule(repo.getCron(), "git-update-%s".formatted(repo.getName()), context -> update.run());
+		scheduler.schedule(repo.getCron(), jobName(repo), context -> update.run());
 	}
 }

@@ -8,7 +8,7 @@ move git.yaml from server root rot serer root/config
 
 ## Site activation
 
-With a CMS build that provides `SiteActivationService`, set the optional
+With a CMS build that provides `SiteProvisioningExtensionPoint`, set the optional
 `site` key to the site ID in each matching entry in `config/git.yaml`.
 
 ```yaml
@@ -24,9 +24,21 @@ repos:
       password: token
 ```
 
+For a public repository you can omit `credentials`. For a new site, use a
+unique repository name and a folder directly under `hosts/`. The base site's
+`id` must match `site`. Install required themes and modules before enabling it.
+
+On a running server, `host list` reads the current configuration without
+cloning. Run `host enable example` to clone the new site, register the
+virtual host and schedule its updates. No restart is required. If a folder
+already exists it must contain a working tree for the configured remote and
+branch. A failed registration leaves downloaded files available for inspection.
+Fix the configuration before retrying or restarting the server.
+
 `host disable example` waits for running Git operations and prevents initial
 clones, scheduled updates and manual checkouts for that site. Scheduled jobs
-remain registered. `host enable example` triggers an asynchronous clone or
-update for every matching repository. Entries without a site remain independent.
-If the working tree for a whole site was missing at server startup, restart the
-server after the clone to register the new virtual host.
+remain registered. Re-enabling a registered host triggers an asynchronous
+update. Entries without a site remain independent.
+
+Live registration picks up additions for unregistered sites. Changes to
+existing jobs, such as a different branch or cron schedule, require a restart.

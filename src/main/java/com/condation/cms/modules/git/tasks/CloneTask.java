@@ -57,10 +57,8 @@ public class CloneTask implements Task<Boolean> {
 			return Boolean.TRUE;
 		}
 		
-		UsernamePasswordCredentialsProvider credentialProvider = new UsernamePasswordCredentialsProvider(
-				repo.getCredentials().getUsername(), 
-				repo.getCredentials().getPassword()
-		);
+		var credentialProvider = repo.getCredentials() == null ? null : new UsernamePasswordCredentialsProvider(
+				repo.getCredentials().getUsername(), repo.getCredentials().getPassword());
 		
 		Git result = null;
 		try {

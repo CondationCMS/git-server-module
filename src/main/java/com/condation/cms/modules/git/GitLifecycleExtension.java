@@ -54,10 +54,11 @@ public class GitLifecycleExtension extends ServerLifecycleExtensionPoint {
 			var scheduler = injector.getInstance(Constants.DiScopes.SERVER, CronJobScheduler.class);
 			var events = injector.getInstance(Constants.DiScopes.SERVER, EventBus.class);
 			var manager = new RepositoryManager(scheduler, injector.getInstance(SiteActivationService.class));
-			manager.init(ServerUtil.getPath("config/git.yaml"));
+			getContext().add(RepositoryManager.class, manager);
 			events.register(RepoCheckoutEvent.class, event -> manager.updateRepo(event.repo()));
 			events.register(HostDisabledEvent.class, event -> manager.paused(event.host()));
 			events.register(HostEnabledEvent.class, event -> manager.resume(event.host()));
+			manager.init(ServerUtil.getPath("config/git.yaml"));
 		} catch (Exception ex) {
 			log.error("error starting git module", ex);
 		}

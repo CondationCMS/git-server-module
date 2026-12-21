@@ -52,10 +52,8 @@ public class FetchTask implements Task<Boolean> {
 			return Boolean.FALSE;
 		}
 
-		UsernamePasswordCredentialsProvider credentialProvider = new UsernamePasswordCredentialsProvider(
-				repo.getCredentials().getUsername(),
-				repo.getCredentials().getPassword()
-		);
+		var credentialProvider = repo.getCredentials() == null ? null : new UsernamePasswordCredentialsProvider(
+				repo.getCredentials().getUsername(), repo.getCredentials().getPassword());
 
 		Git git_repo = Git.open(targetFolder.toFile());
 		try {
