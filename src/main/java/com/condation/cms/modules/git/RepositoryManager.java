@@ -25,7 +25,6 @@ package com.condation.cms.modules.git;
 import com.condation.cms.api.extensions.server.SiteProvisioningExtensionPoint.Preparation;
 import com.condation.cms.api.feature.Feature;
 import com.condation.cms.api.scheduler.CronJobScheduler;
-import com.condation.cms.api.site.SiteActivationService;
 import com.condation.cms.api.utils.ServerUtil;
 import com.condation.cms.modules.git.tasks.CloneTask;
 import java.io.IOException;
@@ -34,8 +33,12 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -50,8 +53,10 @@ import org.eclipse.jgit.api.Git;
 public class RepositoryManager implements Feature {
 
 	private final CronJobScheduler scheduler;
-	private final SiteActivationService activation;
+	private final ActivationGuard activation;
 	private final List<Repo> repos = new CopyOnWriteArrayList<>();
+	private final Map<String, ReentrantLock> locks = new ConcurrentHashMap<>();
+	private final Object registration = new Object();
 	private Path configFile;
 
 	public void init(Path file) throws IOException {
@@ -104,15 +109,19 @@ public class RepositoryManager implements Feature {
 			if (!names.add(repo.getName()) || !folders.add(path)) {
 				throw new IOException("Duplicate repository name or folder for " + id);
 			}
-			var existing = repos.stream().filter(r -> repo.getName().equals(r.getName()) || path.equals(folder(r)))
-					.findFirst();
-			if (existing.isPresent() && !existing.get().equals(repo)) {
+			var existing = repos.stream().filter(r -> sameRepository(r, repo)).findFirst();
+			var conflict = repos.stream().anyMatch(r -> !sameRepository(r, repo)
+					&& (repo.getName().equals(r.getName()) || path.equals(folder(r))));
+			if (conflict) {
 				throw new IOException("Repository name or folder already in use: " + repo.getName());
 			}
 			if (existing.isEmpty()) {
 				additions.add(repo);
+				ensureCheckout(repo);
+			} else if (Files.exists(folder(existing.get()))) {
+				// A registered repo is cloned only through the activation guard (resume after enable).
+				ensureCheckout(existing.get());
 			}
-			ensureCheckout(existing.orElse(repo));
 		}
 
 		return new Preparation() {
@@ -126,23 +135,42 @@ public class RepositoryManager implements Feature {
 
 			@Override
 			public void start() throws IOException {
-				for (var repo : additions) {
-					try {
-						jobs.schedule(repo, () -> checkout(repo, false));
+				// Concurrent preparations of the same site: only the first start registers a repo.
+				synchronized (registration) {
+					for (var repo : additions) {
+						if (repos.stream().anyMatch(r -> sameRepository(r, repo))) {
+							continue;
+						}
+						try {
+							jobs.schedule(repo, () -> checkout(repo, false));
+						} catch (RuntimeException e) {
+							throw new IOException("Cannot schedule " + repo.getName() + ". Check cron and job name.", e);
+						}
 						scheduled.add(repo);
-					} catch (RuntimeException e) {
-						throw new IOException("Cannot schedule " + repo.getName() + ". Check cron and job name.", e);
+						repos.add(repo);
 					}
 				}
-				repos.addAll(scheduled);
 			}
 
 			@Override
 			public void rollback() {
-				repos.removeAll(scheduled);
-				scheduled.forEach(jobs::remove);
+				synchronized (registration) {
+					// Remove only what this preparation registered.
+					scheduled.forEach(repo -> repos.removeIf(r -> r == repo));
+					scheduled.forEach(jobs::remove);
+					scheduled.clear();
+				}
 			}
 		};
+	}
+
+	/**
+	 * Compares only the fields that identify a checkout, so changed credentials or cron do not count as a conflict.
+	 */
+	private static boolean sameRepository(Repo a, Repo b) {
+		return Objects.equals(a.getName(), b.getName()) && Objects.equals(a.getSite(), b.getSite())
+				&& Objects.equals(a.getUri(), b.getUri()) && Objects.equals(a.getBranch(), b.getBranch())
+				&& folder(a).equals(folder(b));
 	}
 
 	private static Path folder(Repo repo) {
@@ -150,19 +178,41 @@ public class RepositoryManager implements Feature {
 	}
 
 	private void ensureCheckout(Repo repo) throws IOException {
-		synchronized (repo) {
+		var lock = lock(repo);
+		lock.lock();
+		try {
+			// Messages go over IPC and stay free of exception details; the cause is logged locally only.
 			try {
 				new CloneTask(repo).call();
-				try (var git = Git.open(folder(repo).toFile())) {
-					var origin = git.getRepository().getConfig().getString("remote", "origin", "url");
-					if (!repo.getUri().equals(origin) || !repo.getBranch().equals(git.getRepository().getBranch())) {
-						throw new IOException("Unexpected remote or branch");
-					}
-				}
 			} catch (Exception e) {
-				throw new IOException("Cannot check out " + repo.getName() + ". Check the target folder, remote and branch.");
+				log.warn("Failed to clone repository {}", repo.getName(), e);
+				throw new IOException("Cannot clone " + repo.getName() + ". Check the uri, branch and credentials.");
 			}
+			String origin;
+			String branch;
+			try (var git = Git.open(folder(repo).toFile())) {
+				origin = git.getRepository().getConfig().getString("remote", "origin", "url");
+				branch = git.getRepository().getBranch();
+			} catch (IOException e) {
+				log.warn("Cannot open repository {}", repo.getName(), e);
+				throw new IOException("Folder of " + repo.getName() + " is not a Git repository.");
+			}
+			if (!repo.getUri().equals(origin) || !repo.getBranch().equals(branch)) {
+				// The remote URL can contain credentials, so only say which part differs.
+				log.warn("Repository {} differs: remote matches={}, branch={}", repo.getName(),
+						repo.getUri().equals(origin), branch);
+				throw new IOException("Folder of " + repo.getName() + " contains another remote or branch.");
+			}
+		} finally {
+			lock.unlock();
 		}
+	}
+
+	/**
+	 * One lock per repository name. A ReentrantLock does not pin virtual threads during network IO on Java 21.
+	 */
+	private ReentrantLock lock(Repo repo) {
+		return locks.computeIfAbsent(repo.getName(), name -> new ReentrantLock());
 	}
 
 	public void updateRepo(String name) {
@@ -182,24 +232,27 @@ public class RepositoryManager implements Feature {
 	}
 
 	private void checkout(Repo repo, boolean initial) {
-		// Cron, manual checkout and resume all use the same lock and activation check.
-		synchronized (repo) {
-			Runnable work = () -> {
-				try {
-					if (initial || Files.notExists(ServerUtil.getPath(repo.getFolder()))) {
-						new CloneTask(repo).call();
-					} else {
-						UpdateRepoJob.execute(repo);
-					}
-				} catch (Exception ex) {
-					log.error("Failed to check out repository {}", repo.getName(), ex);
+		// Cron, manual checkout and resume all use the same activation check and lock.
+		// Lock order: the core's activation lock first, then the repository lock, as in prepare().
+		Runnable work = () -> {
+			var lock = lock(repo);
+			lock.lock();
+			try {
+				if (initial || Files.notExists(ServerUtil.getPath(repo.getFolder()))) {
+					new CloneTask(repo).call();
+				} else {
+					UpdateRepoJob.execute(repo);
 				}
-			};
-			if (repo.getSite() == null || repo.getSite().isBlank()) {
-				work.run();
-			} else if (!activation.runIfEnabled(repo.getSite(), work)) {
-				log.debug("Skipping paused repository {}", repo.getName());
+			} catch (Exception ex) {
+				log.error("Failed to check out repository {}", repo.getName(), ex);
+			} finally {
+				lock.unlock();
 			}
+		};
+		if (repo.getSite() == null || repo.getSite().isBlank()) {
+			work.run();
+		} else if (!activation.runIfEnabled(repo.getSite(), work)) {
+			log.debug("Skipping paused repository {}", repo.getName());
 		}
 	}
 }

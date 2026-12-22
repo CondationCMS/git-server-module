@@ -25,12 +25,10 @@ import com.condation.cms.api.eventbus.EventBus;
 import com.condation.cms.api.eventbus.events.RepoCheckoutEvent;
 import com.condation.cms.api.extensions.server.ServerLifecycleExtensionPoint;
 import com.condation.cms.api.feature.features.InjectorFeature;
+import com.condation.cms.api.injector.Injector;
 import com.condation.cms.api.scheduler.CronJobScheduler;
 import com.condation.modules.api.annotation.Extension;
 import com.condation.cms.api.Constants;
-import com.condation.cms.api.eventbus.events.lifecycle.HostDisabledEvent;
-import com.condation.cms.api.eventbus.events.lifecycle.HostEnabledEvent;
-import com.condation.cms.api.site.SiteActivationService;
 import com.condation.cms.api.utils.ServerUtil;
 
 import lombok.extern.slf4j.Slf4j;
@@ -53,14 +51,28 @@ public class GitLifecycleExtension extends ServerLifecycleExtensionPoint {
 			var injector = getContext().get(InjectorFeature.class).injector();
 			var scheduler = injector.getInstance(Constants.DiScopes.SERVER, CronJobScheduler.class);
 			var events = injector.getInstance(Constants.DiScopes.SERVER, EventBus.class);
-			var manager = new RepositoryManager(scheduler, injector.getInstance(SiteActivationService.class));
+			var guard = activationGuard(injector);
+			var manager = new RepositoryManager(scheduler, guard);
 			getContext().add(RepositoryManager.class, manager);
 			events.register(RepoCheckoutEvent.class, event -> manager.updateRepo(event.repo()));
-			events.register(HostDisabledEvent.class, event -> manager.paused(event.host()));
-			events.register(HostEnabledEvent.class, event -> manager.resume(event.host()));
+			if (guard != ActivationGuard.UNGUARDED) {
+				SiteActivation.registerEvents(events, manager);
+			}
 			manager.init(ServerUtil.getPath("config/git.yaml"));
 		} catch (Exception ex) {
 			log.error("error starting git module", ex);
+		}
+	}
+
+	/**
+	 * Falls back to unguarded checkouts on CMS builds without site activation, so repos without a site keep working.
+	 */
+	static ActivationGuard activationGuard(Injector injector) {
+		try {
+			return SiteActivation.guard(injector);
+		} catch (LinkageError | RuntimeException e) {
+			log.warn("Site activation not available, checkouts are not guarded: {}", e.toString());
+			return ActivationGuard.UNGUARDED;
 		}
 	}
 }

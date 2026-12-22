@@ -24,7 +24,8 @@ repos:
       password: token
 ```
 
-For a public repository you can omit `credentials`. For a new site, use a
+For a public repository you can omit `credentials`. Credentials are only used
+when both `username` and `password` are set. For a new site, use a
 unique repository name and a folder directly under `hosts/`. The base site's
 `id` must match `site`. Install required themes and modules before enabling it.
 
@@ -38,7 +39,13 @@ Fix the configuration before retrying or restarting the server.
 `host disable example` waits for running Git operations and prevents initial
 clones, scheduled updates and manual checkouts for that site. Scheduled jobs
 remain registered. Re-enabling a registered host triggers an asynchronous
-update. Entries without a site remain independent.
+update. If its folder is missing, the clone also happens only after enabling.
+Entries without a site remain independent.
+
+On a CMS build without site activation support, the module still starts and
+runs all checkouts without the activation guard.
 
 Live registration picks up additions for unregistered sites. Changes to
 existing jobs, such as a different branch or cron schedule, require a restart.
+Changed credentials or cron of a registered repository do not block
+`host enable`, but they also take effect only after a restart.

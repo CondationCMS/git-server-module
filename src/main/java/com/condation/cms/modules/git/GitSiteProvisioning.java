@@ -37,11 +37,19 @@ public class GitSiteProvisioning extends SiteProvisioningExtensionPoint {
 
 	@Override
 	public Set<String> siteIds() throws IOException {
-		return getContext().get(RepositoryManager.class).siteIds();
+		return manager().siteIds();
 	}
 
 	@Override
 	public Preparation prepare(String siteId) throws IOException {
-		return getContext().get(RepositoryManager.class).prepare(siteId);
+		return manager().prepare(siteId);
+	}
+
+	private RepositoryManager manager() throws IOException {
+		var manager = getContext().get(RepositoryManager.class);
+		if (manager == null) {
+			throw new IOException("Git module not started");
+		}
+		return manager;
 	}
 }
