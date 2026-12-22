@@ -27,8 +27,6 @@ import com.condation.cms.api.extensions.server.ServerLifecycleExtensionPoint;
 import com.condation.cms.api.feature.features.InjectorFeature;
 import com.condation.cms.api.scheduler.CronJobScheduler;
 import com.condation.modules.api.annotation.Extension;
-import com.google.inject.Key;
-import com.google.inject.name.Names;
 import java.nio.file.Path;
 
 import lombok.extern.slf4j.Slf4j;
@@ -52,14 +50,14 @@ public class GitLifecycleExtension extends ServerLifecycleExtensionPoint {
 	public void started() {
 		try {
 			var injector = getContext().get(InjectorFeature.class).injector();
-			var scheduler = injector.getInstance(Key.get(CronJobScheduler.class, Names.named("server")));
+			var scheduler = injector.getInstance("server", CronJobScheduler.class);
 			
 			REPO_MANAGER = new RepositoryManager(scheduler);
 			
 			REPO_MANAGER.init(Path.of("config/git.yaml"));
 			
 			
-			injector.getInstance(Key.get(EventBus.class, Names.named("server"))).register(RepoCheckoutEvent.class, (event) -> {
+			injector.getInstance("server", EventBus.class).register(RepoCheckoutEvent.class, (event) -> {
 				REPO_MANAGER.updateRepo(event.repo());
 			});
 		} catch (Exception ex) {
