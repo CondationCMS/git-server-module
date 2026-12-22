@@ -25,25 +25,25 @@ package com.condation.cms.modules.git;
 
 import com.condation.cms.api.scheduler.CronJobScheduler;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 
 /**
  *
  * @author t.marx
  */
-@Slf4j
 @RequiredArgsConstructor
 public class GitScheduler {
 
 	private final CronJobScheduler scheduler;
 
+	private String jobName(Repo repo) {
+		return "git-update-" + repo.getName();
+	}
 
-	public void schedule(final Repo repo)  {
-		scheduler.schedule(
-				repo.getCron(), 
-				"git-update-%s".formatted(repo.getName()), 
-				(context) -> {
-					UpdateRepoJob.execute(repo);
-				});
+	public void remove(Repo repo) {
+		scheduler.remove(jobName(repo));
+	}
+
+	public void schedule(Repo repo, Runnable update) {
+		scheduler.schedule(repo.getCron(), jobName(repo), context -> update.run());
 	}
 }

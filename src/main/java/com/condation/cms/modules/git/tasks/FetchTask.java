@@ -31,7 +31,6 @@ import java.nio.file.Path;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.jgit.api.Git;
-import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 
 /**
  *
@@ -52,10 +51,7 @@ public class FetchTask implements Task<Boolean> {
 			return Boolean.FALSE;
 		}
 
-		UsernamePasswordCredentialsProvider credentialProvider = new UsernamePasswordCredentialsProvider(
-				repo.getCredentials().getUsername(),
-				repo.getCredentials().getPassword()
-		);
+		var credentialProvider = repo.credentialsProvider();
 
 		Git git_repo = Git.open(targetFolder.toFile());
 		try {

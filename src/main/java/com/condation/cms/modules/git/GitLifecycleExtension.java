@@ -25,9 +25,11 @@ import com.condation.cms.api.eventbus.EventBus;
 import com.condation.cms.api.eventbus.events.RepoCheckoutEvent;
 import com.condation.cms.api.extensions.server.ServerLifecycleExtensionPoint;
 import com.condation.cms.api.feature.features.InjectorFeature;
+import com.condation.cms.api.injector.Injector;
 import com.condation.cms.api.scheduler.CronJobScheduler;
 import com.condation.modules.api.annotation.Extension;
-import java.nio.file.Path;
+import com.condation.cms.api.Constants;
+import com.condation.cms.api.utils.ServerUtil;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -39,29 +41,38 @@ import lombok.extern.slf4j.Slf4j;
 @Extension(ServerLifecycleExtensionPoint.class)
 public class GitLifecycleExtension extends ServerLifecycleExtensionPoint {
 
-	public static RepositoryManager REPO_MANAGER;
-
 	@Override
 	public void stopped() {
-
 	}
 
 	@Override
 	public void started() {
 		try {
 			var injector = getContext().get(InjectorFeature.class).injector();
-			var scheduler = injector.getInstance("server", CronJobScheduler.class);
-			
-			REPO_MANAGER = new RepositoryManager(scheduler);
-			
-			REPO_MANAGER.init(Path.of("config/git.yaml"));
-			
-			
-			injector.getInstance("server", EventBus.class).register(RepoCheckoutEvent.class, (event) -> {
-				REPO_MANAGER.updateRepo(event.repo());
-			});
+			var scheduler = injector.getInstance(Constants.DiScopes.SERVER, CronJobScheduler.class);
+			var events = injector.getInstance(Constants.DiScopes.SERVER, EventBus.class);
+			var guard = activationGuard(injector);
+			var manager = new RepositoryManager(scheduler, guard);
+			getContext().add(RepositoryManager.class, manager);
+			events.register(RepoCheckoutEvent.class, event -> manager.updateRepo(event.repo()));
+			if (guard != ActivationGuard.UNGUARDED) {
+				SiteActivation.registerEvents(events, manager);
+			}
+			manager.init(ServerUtil.getPath("config/git.yaml"));
 		} catch (Exception ex) {
 			log.error("error starting git module", ex);
+		}
+	}
+
+	/**
+	 * Falls back to unguarded checkouts on CMS builds without site activation, so repos without a site keep working.
+	 */
+	static ActivationGuard activationGuard(Injector injector) {
+		try {
+			return SiteActivation.guard(injector);
+		} catch (LinkageError | RuntimeException e) {
+			log.warn("Site activation not available, checkouts are not guarded: {}", e.toString());
+			return ActivationGuard.UNGUARDED;
 		}
 	}
 }

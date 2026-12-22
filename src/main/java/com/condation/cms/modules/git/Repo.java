@@ -23,6 +23,7 @@ package com.condation.cms.modules.git;
  */
 
 import lombok.Data;
+import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 
 
 /**
@@ -33,6 +34,7 @@ import lombok.Data;
 public class Repo {
 
 	private String name;
+	private String site;
 	private String uri;
 	private String folder;
 	private String branch; 
@@ -43,5 +45,15 @@ public class Repo {
 	public static class Credentials {
 		private String username;
 		private String password;
+	}
+
+	/**
+	 * @return a credentials provider, or null when username or password is missing
+	 */
+	public UsernamePasswordCredentialsProvider credentialsProvider() {
+		if (credentials == null || credentials.getUsername() == null || credentials.getPassword() == null) {
+			return null;
+		}
+		return new UsernamePasswordCredentialsProvider(credentials.getUsername(), credentials.getPassword());
 	}
 }

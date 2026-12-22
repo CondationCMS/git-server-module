@@ -32,7 +32,6 @@ import java.util.Arrays;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.jgit.api.Git;
-import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 import com.condation.cms.api.utils.ServerUtil;
 import com.condation.cms.modules.git.Repo;
 import com.condation.cms.modules.git.Task;
@@ -57,10 +56,7 @@ public class CloneTask implements Task<Boolean> {
 			return Boolean.TRUE;
 		}
 		
-		UsernamePasswordCredentialsProvider credentialProvider = new UsernamePasswordCredentialsProvider(
-				repo.getCredentials().getUsername(), 
-				repo.getCredentials().getPassword()
-		);
+		var credentialProvider = repo.credentialsProvider();
 		
 		Git result = null;
 		try {
